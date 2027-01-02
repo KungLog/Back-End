@@ -4,13 +4,13 @@
 
 | 기준 문서 | 적용 내용 |
 | --- | --- |
-| [API First와 REST 계약](https://github.com/KungLog/Convention/blob/main/docs/conventions/api.md) | `/api/v1`, OpenAPI, 공통 오류와 모의 서버 |
-| [기능 명세 v0.4](https://github.com/KungLog/Convention/blob/main/docs/specifications/functional-specification.md) · [요구사항 v0.4](https://github.com/KungLog/Convention/blob/main/docs/specifications/requirements.md) | 화면 흐름과 수용 조건 |
-| [저장 정책](https://github.com/KungLog/Convention/blob/main/docs/policies/storage.md) · [ADR-011](https://github.com/KungLog/Convention/blob/main/docs/decisions/ADR-011-relative-and-restore.md) | 기기 우선 저장, 참고 판정 보존, 빈 DB 최소 복원 |
+| [API First와 REST 계약](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/conventions/api.md) | `/api/v1`, OpenAPI, 공통 오류와 모의 서버 |
+| [기능 명세 v0.4](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/specifications/functional-specification.md) · [요구사항 v0.4](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/specifications/requirements.md) | 화면 흐름과 수용 조건 |
+| [저장 정책](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/policies/storage.md) · [ADR-011](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/decisions/ADR-011-relative-and-restore.md) | 기기 우선 저장, 참고 판정 보존, 빈 DB 최소 복원 |
 
 ## 공통 응답 · 확정
 
-[Convention #2](https://github.com/KungLog/Convention/issues/2) · [기준 문서](https://github.com/KungLog/Convention/blob/4c542ec/docs/conventions/api.md) · [공통 오류 결정](https://github.com/KungLog/Back-End/issues/6#issuecomment-8284425586)
+[Convention #2](https://github.com/KungLog/Convention/issues/2) · [기준 문서](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/conventions/api.md) · [공통 오류 결정](https://github.com/KungLog/Back-End/issues/6#issuecomment-8284425586)
 
 | 기준 | 서버 응답 | FE 동작 |
 | --- | --- | --- |
@@ -51,6 +51,8 @@ Flutter는 집 정보·권한 온보딩, 측정·참고 판정, 기록 목록, �
 
 ### B1 인증·세션 · 작성자 확정
 
+**약관과 인증 입력** · BE는 약관 ID 4종이 각각 한 번씩 있는지 확인한다. FE는 순서에 의존하지 않는다. termsOfService·privacyCollection·noiseMeasurement는 필수이며 가입 시 true만 허용한다. marketing은 선택이며 false도 전송한다. 카카오는 Android·iOS, Apple은 iOS만 지원한다. 필수 동의 누락·거부와 지원하지 않는 조합은 400 INPUT_001이다. 로그인 챌린지는 공개이며 탈퇴 챌린지는 BE가 활성 Bearer 세션과 계정 연결을 검증한다.
+
 | 번호 | FE 동작 | BE 계약 |
 | --- | --- | --- |
 | B1-01 | 설치 ID와 proof에 provider·challengeId를 포함하고 카카오는 accessToken, Apple(iOS)은 identityToken·authorizationCode를 보낸다. SDK 취소 시 로그인 화면을 유지한다. 증명은 로그에 남기지 않는다. | 카카오 토큰과 앱 ID, Apple 서명·발급자·대상·만료를 검증하고 Apple 인가 코드를 교환한다. 제공자와 검증된 사용자 ID 또는 sub로 식별하고 이메일로 병합하지 않는다. |
@@ -76,6 +78,8 @@ Flutter는 집 정보·권한 온보딩, 측정·참고 판정, 기록 목록, �
 - **B2-02** FE는 제출 전 UUID인 Idempotency-Key를 저장한다. BE는 계정·탈퇴 API·키와 논리 요청 지문으로 중복을 막고 비교용 인증 원문은 보관하지 않는다. 동일 키의 다른 요청은 409 IDEMPOTENCY_KEY_CONFLICT다. 식별 가능한 탈퇴 대기 계정은 403 ACCOUNT_DELETION_PENDING을 우선한다. 미완료 키는 유지하고 종료 후 30일간 보관한다. 이후에도 폐기한 세션이나 소비·만료된 챌린지는 거절한다.
 - **B2-03** 응답 유실이나 키 충돌 시 POST를 자동 반복하지 않는다. 원래 키를 GET /auth/device-status 헤더로 보내고 확인 전까지 전송과 기기 삭제를 보류한다.
 - **B2-04** 기존 키를 제시한 active에서만 deletionRequestStatus를 받는다. processing과 unknown은 재조회한다. BE는 단순한 키 부재로 미접수를 판정하지 않으며 지연 요청을 차단한 뒤에만 notAccepted를 반환한다. active와 notAccepted가 함께 확인되면 사용자가 새 챌린지·소셜 재인증·최종 확인·새 키로 재접수할 수 있다.
+
+상태 조회의 Idempotency-Key는 평상시 생략한다. UUID 형식 오류는 400 INPUT_001이며 같은 입력을 반복하지 않는다. 올바른 키로 active를 확인했지만 접수 여부가 불명확한 경우는 200과 unknown으로 처리한다.
 
 #### 이전 기기와 상태 전용 자격
 
@@ -148,6 +152,8 @@ PUT /api/v1/backup-records/{recordId} · [DTO 검토](https://github.com/KungLog
 **B4-03 결측** · 10초 미만 측정은 제외한다. 실제 0과 결측 null은 다르다. 보류 사유는 typeUnspecified(종류 미입력) → unsupportedNoiseType(대상 외·직접충격 미확인) → missingMetric(정상 평균 또는 최고, 중단 최고 결측) → missingCriteria(당시 기준 부족) 순이다. 중단 평균 null은 결측 사유가 아니다. 유효한 보류 기록도 백업한다.
 
 **B4-04 판정** · above·ambiguous·below에는 criteria가 필수이며 pendingReason은 생략한다. pending에는 pendingReason이 필수이며 당시 적용 기준이 있으면 보존한다. BE는 보류 사유 순서와 필드 조합을 검사하고 missingCriteria와 완전한 적용 기준의 모순을 거절한다.
+
+FE와 BE는 종류가 있을 때 typeUnspecified를 거절한다. 종류가 없으면 외부 중단의 typeUnspecified만 허용하고 unknown·other는 unsupportedNoiseType으로 보류한다. 필수 지표가 모두 있으면 missingMetric을, 부족하면 missingCriteria를 거절한다. BE는 스키마 검증과 별도로 기준값의 대소 관계와 기존 기록의 불변 필드를 대조한다. 모순된 요청은 400 INPUT_001이다. 측정 예시의 occurredAt은 시작 시각이고 createdAt은 측정을 마친 뒤 저장한 시각이다.
 
 **B4-05 기준** · measurement의 method·unit·policyVersion과 criteria의 mode·criteriaVersion을 보존한다. method와 mode는 일치해야 한다. relative는 dBFS와 lower < upper인 구간, soundPressure는 dBA와 period(day/night)를 쓴다. 정상 기준은 평균·최고 모두 필요하다. 중단 기준은 최고만 담고 average 또는 averageDbA 키를 생략한다. 상대 수치 경계는 PoC에서 결정한다.
 
@@ -404,7 +410,7 @@ BE는 계정별 내부 변경 버전(예: recordsRevision)을 기록 변경과 �
 
 ### 확정 기준 · 재논의 제외
 
-- v1.9의 경로·메서드·JSON·시각·PATCH 생략과 null 구분·204를 적용한다. [오류 사전](https://github.com/KungLog/Convention/blob/8b58fe0/docs/errors/README.md)에 따라 입력 오류는 400 INPUT_001, 백업 일시 실패는 503 BACKUP_001, 일반 기록 버전 충돌은 409 BACKUP_002다. 기록 PUT은 B4-12의 두 세부 코드를 사용한다. AUTH_002는 액세스 토큰 만료에만 쓴다.
+- v1.9의 경로·메서드·JSON·시각·PATCH 생략과 null 구분·204를 적용한다. [오류 사전](https://github.com/KungLog/Convention/blob/785716e6e187b54caf883df4a17f595e2ead26be/docs/errors/README.md)에 따라 입력 오류는 400 INPUT_001, 백업 일시 실패는 503 BACKUP_001, 일반 기록 버전 충돌은 409 BACKUP_002다. 기록 PUT은 B4-12의 두 세부 코드를 사용한다. AUTH_002는 액세스 토큰 만료에만 쓴다.
 - 계정당 활성 세션 하나, 전환 전 확인, 계정 간 격리와 인증 실패 시 기기 데이터 보존을 지킨다. 탈퇴는 서버 처리 확인 없이 완료로 표시하지 않는다.
 - 기기 저장이 먼저다. 최초 범위 확인 전 업로드하지 않는다. 끄기는 사본 유지, 전체 삭제는 백업 해제와 기기 원본 유지다. 동일 소유자·기록의 중복 생성과 과거 요청에 의한 덮어쓰기를 막는다. 삭제 우선과 본문 없는 최소 삭제 이력을 유지한다.
 - 기록별 전송 범위와 원측정값·당시 기준을 보존한다. 상대 구간 수치는 PoC 대상이다. 복원은 동일 계정의 빈 DB에 미삭제 사본만 적용하며 병합은 제외한다.

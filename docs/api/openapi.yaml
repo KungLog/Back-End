@@ -72,6 +72,7 @@ paths:
       summary: 소셜 인증 챌린지 발급
       description: |
         설치 ID·제공자·플랫폼·목적에 연결된 5분짜리 챌린지다. 탈퇴 목적은 활성 세션과 계정에 추가로 연결한다. 다른 목적으로 사용할 수 없다. Apple은 iOS만 지원하며 서버가 SDK에 전달할 최종 nonce를 발급한다. 카카오는 nonce가 null이다. 연결 조건이 일치하는 첫 제출에서 원자적으로 소비하고 하나만 증명 검증으로 진행한다.
+        로그인 목적은 공개이며 탈퇴 목적은 Bearer 인증이 필수다. BE는 목적별 접근 권한을 검사하고 지원하지 않는 제공자·플랫폼 조합은 400 INPUT_001로 거절한다.
       x-requirement-ids:
       - FR-01
       - FR-02
@@ -219,6 +220,7 @@ paths:
       summary: 약관 동의 및 가입
       description: |
         검증한 소셜 계정·설치에 연결된 가입 토큰은 15분간 유효하며 성공 시에만 소비한다. 최신 약관과 필수 3개 동의를 검증하고 회원·항목별 버전과 동의 이력(마케팅 false 포함)·서버 시각·첫 세션을 함께 저장한다. 409 TERMS_VERSION_CHANGED면 생성·소비 없이 최신 약관을 다시 조회하고 documentVersion이 변경된 항목만 재동의한다. 유효한 가입 토큰은 다시 사용할 수 있다.
+        필수 동의가 하나라도 false이면 400 INPUT_001로 거절한다. 마케팅은 false도 허용한다.
       x-requirement-ids:
       - FR-03
       - FR-06
@@ -496,6 +498,7 @@ paths:
         schema:
           type: string
           format: uuid
+      # UUID 형식 오류와 유효한 키의 처리 상태 미확인을 구분한다.
       responses:
         '200':
           description: 확인된 상태
@@ -531,6 +534,18 @@ paths:
                 deleted:
                   value:
                     status: deleted
+        '400':
+          description: Idempotency-Key가 UUID 형식이 아니다. 유효한 키의 처리 여부가 불명확한 경우와 구분한다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                invalidKey:
+                  value:
+                    code: INPUT_001
+                    message: 탈퇴 요청 식별자 형식을 확인해 주세요.
+                    requestId: example-request-id
         '401':
           description: 같은 자격으로 재시도하지 않고 데이터와 기존 잠금을 유지한다.
           content:
@@ -834,8 +849,8 @@ paths:
                   recordType: completed
                   occurredAt: '2027-01-01T03:00:00Z'
                   timeZone: Asia/Seoul
-                  createdAt: '2027-01-01T03:00:00Z'
-                  updatedAt: '2027-01-01T03:00:00Z'
+                  createdAt: '2027-01-01T03:01:05Z'
+                  updatedAt: '2027-01-01T03:01:05Z'
                   noiseType: footsteps
                   perceivedDuration: withinOneMinute
                   perceivedIntensity: null
@@ -858,8 +873,8 @@ paths:
                   recordType: interrupted
                   occurredAt: '2027-01-01T03:00:00Z'
                   timeZone: Asia/Seoul
-                  createdAt: '2027-01-01T03:00:00Z'
-                  updatedAt: '2027-01-01T03:00:00Z'
+                  createdAt: '2027-01-01T03:00:10Z'
+                  updatedAt: '2027-01-01T03:00:10Z'
                   noiseType: null
                   perceivedDuration: null
                   perceivedIntensity: null
@@ -939,6 +954,11 @@ paths:
                   value:
                     code: INPUT_001
                     message: 측정 데이터 형식이 올바르지 않아요.
+                    requestId: example-request-id
+                inconsistentJudgement:
+                  value:
+                    code: INPUT_001
+                    message: 측정값과 판정 보류 사유가 일치하지 않아요.
                     requestId: example-request-id
         '401':
           $ref: '#/components/responses/SessionAuthenticationError'
@@ -1330,6 +1350,12 @@ components:
     ChallengeRequest:
       type: object
       additionalProperties: false
+      oneOf:
+      - properties:
+          provider: {enum: [kakao]}
+      - properties:
+          provider: {enum: [apple]}
+          platform: {enum: [ios]}
       required:
       - provider
       - platform
@@ -1490,10 +1516,13 @@ components:
       properties:
         termsOfService:
           type: boolean
+          enum: [true]
         privacyCollection:
           type: boolean
+          enum: [true]
         noiseMeasurement:
           type: boolean
+          enum: [true]
         marketing:
           type: boolean
     Terms:
@@ -1507,9 +1536,22 @@ components:
           type: string
         items:
           type: array
+          description: 각 ID가 순서와 무관하게 한 번씩 있어야 한다. 마케팅만 선택이다.
+          allOf:
+          - not: {items: {not: {properties: {id: {enum: [termsOfService]}}}}}
+          - not: {items: {not: {properties: {id: {enum: [privacyCollection]}}}}}
+          - not: {items: {not: {properties: {id: {enum: [noiseMeasurement]}}}}}
+          - not: {items: {not: {properties: {id: {enum: [marketing]}}}}}
           items:
             type: object
             additionalProperties: false
+            oneOf:
+            - properties:
+                id: {enum: [termsOfService, privacyCollection, noiseMeasurement]}
+                required: {enum: [true]}
+            - properties:
+                id: {enum: [marketing]}
+                required: {enum: [false]}
             required:
             - id
             - required
@@ -1878,6 +1920,10 @@ components:
     Judgement:
       type: object
       description: 보류 사유는 종류 미입력 → 대상 외·직접충격 미확인 → 필수 지표 부족 → 기준 부족 순이다. 당시 기준이 있으면 보류에도 포함한다.
+      not:
+        required: [criteria, pendingReason]
+        properties:
+          pendingReason: {enum: [missingCriteria]}
       oneOf:
       - required: [criteria]
         properties:
@@ -2040,6 +2086,45 @@ components:
             measurement:
               properties:
                 peak: {type: number}
+      - not:
+          properties:
+            judgement:
+              required: [pendingReason]
+              properties:
+                pendingReason: {enum: [missingMetric]}
+            measurement:
+              properties: {peak: {type: number}}
+      - not:
+          properties:
+            judgement:
+              required: [pendingReason]
+              properties:
+                pendingReason: {enum: [missingCriteria]}
+            measurement:
+              not:
+                properties: {peak: {type: number}}
+      - not:
+          properties:
+            noiseType: {enum: [unknown, other]}
+            judgement:
+              not:
+                required: [pendingReason]
+                properties:
+                  pendingReason: {enum: [unsupportedNoiseType]}
+      - oneOf:
+        - properties:
+            noiseType: {type: string, nullable: true, enum: [null]}
+            judgement:
+              required: [pendingReason]
+              properties:
+                pendingReason: {enum: [typeUnspecified]}
+        - properties:
+            noiseType: {type: string}
+            judgement:
+              not:
+                required: [pendingReason]
+                properties:
+                  pendingReason: {enum: [typeUnspecified]}
       additionalProperties: false
       required:
       - recordId
@@ -2157,6 +2242,37 @@ components:
               properties:
                 average: {type: number}
                 peak: {type: number}
+      - not:
+          properties:
+            judgement:
+              required: [pendingReason]
+              properties:
+                pendingReason: {enum: [missingMetric]}
+            measurement:
+              properties: {peak: {type: number}, average: {type: number}}
+      - not:
+          properties:
+            judgement:
+              required: [pendingReason]
+              properties:
+                pendingReason: {enum: [missingCriteria]}
+            measurement:
+              not:
+                properties: {peak: {type: number}, average: {type: number}}
+      - not:
+          properties:
+            noiseType: {enum: [unknown, other]}
+            judgement:
+              not:
+                required: [pendingReason]
+                properties:
+                  pendingReason: {enum: [unsupportedNoiseType]}
+      - properties:
+          judgement:
+            not:
+              required: [pendingReason]
+              properties:
+                pendingReason: {enum: [typeUnspecified]}
       additionalProperties: false
       required:
       - recordId
@@ -2203,8 +2319,6 @@ components:
           - furniture
           - unknown
           - other
-          - null
-          nullable: true
         perceivedDuration:
           type: string
           enum:
@@ -2212,8 +2326,6 @@ components:
           - aboutFiveMinutes
           - aboutTenMinutes
           - atLeastThirtyMinutes
-          - null
-          nullable: true
         perceivedIntensity:
           type: string
           enum:
