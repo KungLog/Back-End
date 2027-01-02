@@ -9,7 +9,7 @@ info:
     - C3 커서 목록은 200과 목록 필드 및 필수 nextCursor를 반환한다. 빈 목록은 []이고 마지막 페이지와 빈 페이지의 nextCursor는 null이다.
     - 오류 본문에는 code, message, 서버 발급 requestId가 필수다. 사용자가 수정 가능한 입력이 있는 400에서만 fieldErrors를 선택적으로 제공한다.
 
-    B1 인증·세션, B2 탈퇴, B3 백업 설정은 작성자 확정이다. B4~B7 개별 계약은 검토 중이며 예시는 합성값이다.
+    B1 인증·세션, B2 탈퇴, B3 백업 설정, B4 기록 백업은 작성자 확정이다. B5~B7 개별 계약은 검토 중이며 예시는 합성값이다.
     일반 보호 요청·갱신에서 검증된 자격으로 계정·세션을 식별할 수 있으면 탈퇴 대기 → 세션 전환 → 토큰 오류 순으로 응답한다. 위조·식별 불가 시 계정 상태를 노출하지 않고 401 AUTH_001을 반환한다.
 servers:
 - url: http://127.0.0.1:4010
@@ -771,9 +771,15 @@ paths:
       - 백업과 복원
       operationId: putBackupRecord
       summary: 기록 전체 백업 및 수정
-      description: 활성 세션 소유자로 저장한다. 경로 ID와 본문 ID가 일치해야 한다. 같은 세대의 같은 ID·버전·본문은 200으로 처리한다. 같은 버전의 다른 본문, 과거 버전,
-        삭제 이력 또는 이전 세대는 409다. 기록 시각·측정 원본·측정 방식과 당시 기준은 유지한다. 상대 기준 수치는 PoC 결과이며 서버는 판정·성장을 계산하지 않는다. 정상은 60초,
-        중단은 10초 이상 60초 미만이며 중단의 평균은 null이다. 직접 종료와 정상 완료에는 종류·지속 시간이 필요하다.
+      description: |
+        기기 저장 후 활성 세션 소유자와 현재 세대로 13개 필드 전체를 전송한다. 경로와 본문 ID는 같아야 한다.
+        인증·계정 → 형식 → 세대 → 백업 on → 삭제 이력 → 버전·본문 → 수정 불변성 순으로 검사하고 원자적으로 저장한다.
+        최초 버전은 1 이상(201), 수정은 더 높은 버전으로 건너뛰기 가능(200)하다. 동일 버전은 정규화한 본문까지 같으면 200이다.
+        낮은 버전과 동일 버전의 다른 본문은 각각 409다. 별도 멱등 키 없이 응답 유실 후 현재 전송 조건을 다시 확인한다.
+        메모 공백만 있거나 비어 있으면 null로 통일한다. JSON 순서·서식, 동등한 숫자·시각 표기와 서버 내부 시각은 비교에서 제외한다.
+        종류·체감 지속 시간·강도·메모만 편집한다. 수정 시 version과 updatedAt을 갱신한다. 종류 변경 시에만 당시 기준으로 재판정한다.
+        발생·생성 시각, 시간대, 유형, 측정 원본과 기존 기준은 불변이다. 기준 최초 보완은 당시 적용 가능성을 확인한다.
+        FE가 직접충격 여부와 결과를 판정한다. BE는 필드 조합·단위·결측·기준과 변경 가능성을 검증하되 재계산하지 않는다.
       x-requirement-ids:
       - FR-12
       - FR-13
@@ -912,13 +918,31 @@ paths:
                     measurement: null
                     judgement: null
         '400':
-          $ref: '#/components/responses/Http400'
+          description: 필수값·형식·경로 ID·판정 조합·불변성 오류. 사용자가 수정 가능한 입력만 fieldErrors에 포함한다.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+              examples:
+                memo:
+                  value:
+                    code: INPUT_001
+                    message: 입력값을 확인해 주세요.
+                    requestId: example-request-id
+                    fieldErrors:
+                    - field: memo
+                      message: 메모는 100자 이내로 입력해 주세요.
+                invalidMetric:
+                  value:
+                    code: INPUT_001
+                    message: 측정 데이터 형식이 올바르지 않아요.
+                    requestId: example-request-id
         '401':
           $ref: '#/components/responses/SessionAuthenticationError'
         '403':
           $ref: '#/components/responses/SessionAccessDenied'
         '409':
-          $ref: '#/components/responses/BackupWriteConflict'
+          $ref: '#/components/responses/RecordPutConflict'
         '429':
           $ref: '#/components/responses/Http429'
         '500':
@@ -1673,6 +1697,13 @@ components:
           minimum: 1
     MetricValues:
       type: object
+      oneOf:
+      - properties:
+          method: {enum: [relative]}
+          unit: {enum: [dBFS]}
+      - properties:
+          method: {enum: [soundPressure]}
+          unit: {enum: [dBA]}
       additionalProperties: false
       required:
       - method
@@ -1717,6 +1748,7 @@ components:
           nullable: true
     MetricThresholds:
       type: object
+      description: BE는 lower가 upper보다 작은지 검증한다. 수치 경계는 측정 PoC에서 결정한다.
       additionalProperties: false
       required:
       - lower
@@ -1770,6 +1802,15 @@ components:
           type: number
     Judgement:
       type: object
+      description: 보류 사유는 종류 미입력 → 대상 외·직접충격 미확인 → 필수 지표 부족 → 기준 부족 순이다. 당시 기준이 있으면 보류에도 포함한다.
+      oneOf:
+      - required: [criteria]
+        properties:
+          result: {enum: [above, ambiguous, below]}
+        not: {required: [pendingReason]}
+      - required: [pendingReason]
+        properties:
+          result: {enum: [pending]}
       additionalProperties: false
       required:
       - result
@@ -1875,6 +1916,55 @@ components:
           - null
     InterruptedRecord:
       type: object
+      allOf:
+      - properties:
+          measurement:
+            properties:
+              durationMs: {minimum: 10000, maximum: 59999}
+              average: {type: number, nullable: true, enum: [null]}
+              interruptionReason: {type: string}
+        oneOf:
+        - properties:
+            measurement:
+              properties:
+                interruptionReason: {enum: [userStopped]}
+            noiseType: {type: string}
+            perceivedDuration: {type: string}
+        - properties:
+            measurement:
+              properties:
+                interruptionReason: {enum: [call, appBackgrounded, audioInterrupted, other]}
+      - oneOf:
+        - properties:
+            measurement:
+              properties:
+                method: {enum: [relative]}
+            judgement:
+              properties:
+                criteria:
+                  properties:
+                    mode: {enum: [relative]}
+                  not: {required: [average]}
+        - properties:
+            measurement:
+              properties:
+                method: {enum: [soundPressure]}
+            judgement:
+              properties:
+                criteria:
+                  properties:
+                    mode: {enum: [soundPressure]}
+                  not: {required: [averageDbA]}
+      - anyOf:
+        - properties:
+            judgement:
+              properties:
+                result: {enum: [pending]}
+        - properties:
+            noiseType: {enum: [footsteps, object, furniture]}
+            measurement:
+              properties:
+                peak: {type: number}
       additionalProperties: false
       required:
       - recordId
@@ -1954,6 +2044,44 @@ components:
           $ref: '#/components/schemas/Judgement'
     CompletedRecord:
       type: object
+      allOf:
+      - properties:
+          measurement:
+            properties:
+              durationMs: {enum: [60000]}
+              interruptionReason: {type: string, nullable: true, enum: [null]}
+      - oneOf:
+        - properties:
+            measurement:
+              properties:
+                method: {enum: [relative]}
+            judgement:
+              properties:
+                criteria:
+                  properties:
+                    mode: {enum: [relative]}
+                  required: [average]
+        - properties:
+            measurement:
+              properties:
+                method: {enum: [soundPressure]}
+            judgement:
+              properties:
+                criteria:
+                  properties:
+                    mode: {enum: [soundPressure]}
+                  required: [averageDbA]
+      - anyOf:
+        - properties:
+            judgement:
+              properties:
+                result: {enum: [pending]}
+        - properties:
+            noiseType: {enum: [footsteps, object, furniture]}
+            measurement:
+              properties:
+                average: {type: number}
+                peak: {type: number}
       additionalProperties: false
       required:
       - recordId
@@ -2290,6 +2418,38 @@ components:
               value:
                 code: ACCOUNT_DELETION_PENDING
                 message: 회원 탈퇴가 처리 중이에요.
+                requestId: example-request-id
+    RecordPutConflict:
+      description: 요청 상태에 따른 오류
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Non400Error'
+          examples:
+            versionStale:
+              value:
+                code: BACKUP_VERSION_STALE
+                message: 서버에 더 최신 버전의 기록이 있습니다.
+                requestId: example-request-id
+            conflict:
+              value:
+                code: BACKUP_VERSION_CONFLICT
+                message: 같은 버전에 서로 다른 기록이 저장되어 있습니다.
+                requestId: example-request-id
+            deleted:
+              value:
+                code: BACKUP_RECORD_DELETED
+                message: 이미 삭제된 기록이에요.
+                requestId: example-request-id
+            disabled:
+              value:
+                code: BACKUP_DISABLED
+                message: 백업을 먼저 확인하거나 켜 주세요.
+                requestId: example-request-id
+            stale:
+              value:
+                code: BACKUP_GENERATION_STALE
+                message: 백업 상태가 바뀌었어요.
                 requestId: example-request-id
     BackupWriteConflict:
       description: 요청 상태에 따른 오류
