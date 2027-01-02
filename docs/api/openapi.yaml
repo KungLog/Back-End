@@ -2,8 +2,14 @@ openapi: 3.0.3
 info:
   title: KungLog MVP API · FE·BE 검토 초안
   version: 0.1.0-draft
-  description: 컨벤션 v1.9 및 기능·요구사항 v0.4 기준이다. API 목록과 결정이 필요한 항목은 README.md에서 확인한다. 경로·DTO·추가 오류 코드는 합의 전 제안이다.
-    예시는 모의 응답용 합성값이다.
+  description: |
+    컨벤션 v1.9, 기능 명세·요구사항 v0.4 기준이다. [Convention #2](https://github.com/KungLog/Convention/issues/2)의 C1~C3와 공통 오류 응답은 확정했다.
+    - C1 본문이 있는 성공은 API별 DTO를 최상위에 직접 반환한다. 204는 본문 없이 반환하고 파싱하지 않는다.
+    - C2 일반 목록이 비면 200과 []를 반환한다.
+    - C3 커서 목록은 200과 목록 필드 및 필수 nextCursor를 반환한다. 빈 목록은 []이고 마지막 페이지와 빈 페이지의 nextCursor는 null이다.
+    - 오류 본문에는 code, message, 서버 발급 requestId가 필수다. 사용자가 수정 가능한 입력이 있는 400에서만 fieldErrors를 선택적으로 제공한다.
+
+    README.md의 B1~B7 개별 계약은 검토 중이다. 경로·DTO 세부 필드·신규 오류 코드·운영 수치는 제안이며 예시는 합성값이다.
 servers:
 - url: http://127.0.0.1:4010
   description: Prism 로컬 모의 서버
@@ -273,7 +279,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Non400Error'
               examples:
                 termsChanged:
                   value:
@@ -342,7 +348,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Non400Error'
               examples:
                 changed:
                   value:
@@ -400,17 +406,17 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Non400Error'
               examples:
                 required:
                   value:
                     code: AUTH_001
                     message: 다시 로그인해 주세요.
                     requestId: example-request-id
-                expired:
+                refreshExpired:
                   value:
-                    code: AUTH_002
-                    message: 인증 시간이 만료됐어요.
+                    code: AUTH_REFRESH_EXPIRED
+                    message: 인증 시간이 만료됐어요. 다시 로그인해 주세요.
                     requestId: example-request-id
                 replaced:
                   value:
@@ -654,7 +660,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Non400Error'
               examples:
                 policyChanged:
                   value:
@@ -830,7 +836,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Non400Error'
               examples:
                 backupUnavailable:
                   value:
@@ -965,7 +971,7 @@ paths:
         description: 페이지 크기 초안. 다음 페이지에서도 같은 크기를 사용한다.
       responses:
         '200':
-          description: 복원 목록
+          description: 복원 목록. 빈 결과도 200이며 items는 빈 배열, nextCursor는 null이다.
           content:
             application/json:
               schema:
@@ -1007,7 +1013,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/Non400Error'
               examples:
                 snapshotChanged:
                   value:
@@ -1034,6 +1040,7 @@ components:
       description: 본인 기기의 세션·탈퇴 상태만 확인하는 전용 토큰. 일반 API 인증으로 사용하지 않는다.
   schemas:
     Error:
+      description: FE는 HTTP 상태와 code로 분기한다. 미등록 코드는 기본 안내를 표시한다. 네트워크 실패는 별도로 처리한다.
       type: object
       additionalProperties: false
       required:
@@ -1047,7 +1054,12 @@ components:
           type: string
         requestId:
           type: string
+          description: 서버가 발급한 요청 식별자
         fieldErrors:
+          example:
+          - field: memo
+            message: 메모 내용을 확인해 주세요.
+          description: 사용자가 수정할 수 있는 입력 필드가 있는 400 응답에서만 선택적으로 제공한다. 그 외에는 생략한다.
           type: array
           items:
             type: object
@@ -1060,6 +1072,13 @@ components:
                 type: string
               message:
                 type: string
+    Non400Error:
+      description: 400 이외의 오류에는 fieldErrors 키를 포함하지 않는다.
+      allOf:
+      - $ref: '#/components/schemas/Error'
+      - type: object
+        not:
+          required: [fieldErrors]
     KakaoProof:
       type: object
       additionalProperties: false
@@ -1862,6 +1881,7 @@ components:
       - $ref: '#/components/schemas/InterruptedRecord'
       - $ref: '#/components/schemas/CompletedRecord'
     RestorePage:
+      description: C3를 적용한다. totalCount와 snapshotAt 등 복원 전용 필드는 B7 검토안이다.
       type: object
       additionalProperties: false
       required:
@@ -1875,6 +1895,7 @@ components:
           items:
             $ref: '#/components/schemas/Record'
         nextCursor:
+          description: 항상 포함한다. 마지막 페이지와 빈 페이지에서는 null이며 FE는 추가 조회를 종료한다.
           type: string
           nullable: true
         totalCount:
@@ -1886,7 +1907,7 @@ components:
           pattern: Z$
   responses:
     Http400:
-      description: 입력값을 확인해 주세요.
+      description: 입력 오류. 수정할 수 있는 입력 필드가 없으면 fieldErrors를 생략한다.
       content:
         application/json:
           schema:
@@ -1902,7 +1923,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1914,7 +1935,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1926,7 +1947,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1938,7 +1959,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1956,7 +1977,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1968,7 +1989,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1980,7 +2001,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             example:
               value:
@@ -1992,7 +2013,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             required:
               value:
@@ -2014,7 +2035,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             denied:
               value:
@@ -2031,7 +2052,7 @@ components:
       content:
         application/json:
           schema:
-            $ref: '#/components/schemas/Error'
+            $ref: '#/components/schemas/Non400Error'
           examples:
             conflict:
               value:

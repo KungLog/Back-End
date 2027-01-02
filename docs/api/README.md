@@ -1,12 +1,27 @@
 # 쿵로그 MVP API 목록 · FE·BE 공동 검토 초안
 
-이 문서는 컨벤션 v1.9와 기능 명세·요구사항 v0.4를 기준으로 작성했다. 경로, DTO, 추가 에러 코드와 운영 수치는 이번 검토의 초안이다. 팀 합의 후 [OpenAPI 원본](openapi.yaml)의 커밋을 기준으로 구현한다.
+이 문서는 컨벤션 v1.9와 기능 명세·요구사항 v0.4를 기준으로 작성했다. C1~C3와 공통 오류 응답은 확정했다. B1~B7의 경로, DTO 세부 필드, 추가 오류 코드와 운영 수치는 검토 중이다. 팀 합의 후 [OpenAPI 원본](openapi.yaml)의 커밋을 기준으로 구현한다.
 
 | 기준 문서 | 적용 내용 |
 | --- | --- |
 | [API First와 REST 계약](https://github.com/KungLog/Convention/blob/main/docs/conventions/api.md) | `/api/v1`, OpenAPI, 공통 오류와 모의 서버 |
 | [기능 명세 v0.4](https://github.com/KungLog/Convention/blob/main/docs/specifications/functional-specification.md) · [요구사항 v0.4](https://github.com/KungLog/Convention/blob/main/docs/specifications/requirements.md) | 화면 흐름과 수용 조건 |
 | [저장 정책](https://github.com/KungLog/Convention/blob/main/docs/policies/storage.md) · [ADR-011](https://github.com/KungLog/Convention/blob/main/docs/decisions/ADR-011-relative-and-restore.md) | 기기 우선 저장, 참고 판정 보존, 빈 DB 최소 복원 |
+
+## 공통 응답 · 확정
+
+[Convention #2](https://github.com/KungLog/Convention/issues/2) · [기준 문서](https://github.com/KungLog/Convention/blob/4c542ec/docs/conventions/api.md) · [공통 오류 결정](https://github.com/KungLog/Back-End/issues/6#issuecomment-8284425586)
+
+| 기준 | 서버 응답 | FE 동작 |
+| --- | --- | --- |
+| C1 성공 본문 | API별 DTO를 최상위에 직접 반환 | 해당 DTO로 파싱 |
+| C2 일반 목록 0건 | 200과 `[]` | 빈 목록 표시 |
+| C3 커서 목록 | 200과 목록 필드 및 필수 `nextCursor`. 빈 결과 예시는 `{"items":[],"nextCursor":null}` | 마지막 페이지와 빈 페이지에서 `nextCursor`가 null이면 추가 조회 종료 |
+| 204 | 본문 없이 반환하고 OpenAPI에서 `content` 생략 | 파싱 생략 |
+
+C3에서 마지막 페이지에 항목이 있어도 `nextCursor`는 null이다. 위 예시는 공통 규칙만 보여 준다. 복원 전용 필드와 페이지 크기는 B7 검토 대상이다.
+
+오류 본문은 `code`, `message`, 서버 발급 `requestId`가 필수다. 사용자가 수정할 수 있는 입력이 있는 400에서만 `fieldErrors`를 선택적으로 제공한다. 그 외에는 키를 생략한다. FE는 HTTP 상태와 `code`로 분기하고 알 수 없는 코드는 작업에 맞는 기본 안내를 표시한다. 네트워크 실패는 HTTP 오류와 구분한다.
 
 ## API 목록
 
@@ -53,11 +68,12 @@ Flutter는 집 정보·권한 온보딩, 측정·참고 판정, 기록 목록, �
 - `recordType`은 정상 완료 `completed`, 짧은 측정 `interrupted`, 수동 `manual`이다. 기기 내부의 직접 종료·외부 중단을 `interruptionReason`으로 구분한다. 수동 기록의 `measurement`와 `judgement`는 `null`, 중단의 평균은 `null`이다. 중단 자동 저장만 유형·체감 지속 시간 미입력을 허용한다. 길이 판정은 표시용 초 대신 `durationMs`를 쓴다. API는 수집·판정 로직을 실행하지 않는다.
 - 기록의 `method`, `unit`과 적용 기준 버전을 보존한다. 상대 `dBFS`와 보정된 음압 `dBA`는 구분한다. `above`, `ambiguous`, `below`, `pending`은 각각 ‘선 넘은 쿵’, ‘애매해요’, ‘기준 아래’, ‘판정 보류’다. 예시의 측정 숫자는 API 검토용 합성값이다.
 - 최초 복원은 `limit` 기본 50, 최대 100으로 제안한다. 정렬은 발생 시각·기록 ID 오름차순이며 마지막 페이지는 `nextCursor: null`이다. 빈 목록은 200 응답이다. `totalCount`와 `snapshotAt`은 준비 화면의 건수와 조회 기준 시점이다. 서버는 매 페이지의 현재 권한과 백업 변경 여부를 확인한다.
-- 오류 본문은 `code`, `message`, `requestId`를 포함한다. 204는 본문을 파싱하지 않는다. 429에서는 `Retry-After`를 사용한다. 인증 실패와 보류·전환·탈퇴를 구분한다. 네트워크 단절은 HTTP 오류와 분리한다.
+- 429에서는 `Retry-After`를 사용한다. 인증 실패와 보류·전환·탈퇴를 구분한다. 네트워크 단절은 HTTP 오류와 분리한다.
 
 | 초안에 추가한 오류 코드 | HTTP | FE 처리 |
 | --- | --- | --- |
 | `AUTH_SESSION_REPLACED` | 401 | 전환 감지 후 로컬 접근 잠금, 기존 DB·대기열 보존 |
+| `AUTH_REFRESH_EXPIRED` | 401 | 갱신 중단 후 재인증, 대기열 보존 |
 | `AUTH_REFRESH_REUSED` | 401 | 자동 갱신 중단, 재인증 |
 | `ACCOUNT_DELETION_PENDING` | 403 | 일반 요청 중단, 전용 상태 조회 |
 | `AUTH_TRANSFER_CHANGED` · `TERMS_VERSION_CHANGED` | 409 | 로그인 다시 시작 또는 최신 약관 다시 조회 |
@@ -65,17 +81,30 @@ Flutter는 집 정보·권한 온보딩, 측정·참고 판정, 기록 목록, �
 | `BACKUP_RECORD_DELETED` · `BACKUP_GENERATION_STALE` | 409 | 재전송 중단 후 삭제 이력과 세대 확인 |
 | `BACKUP_RESTORE_RESTART` | 409 | 받은 페이지 폐기 후 첫 페이지부터 조회 |
 
-## FE·BE 공동 검토 항목
+## 결정 위치와 검토 방법
 
-| 항목 | 확인할 결정과 수용 사례 |
-| --- | --- |
-| 제공자 증명과 토큰 | 카카오 SDK와 Apple 인증 코드·nonce 전달 형식, 제공자 해제에 필요한 토큰의 보관 방식, 챌린지 만료 시간 및 가입·전환 토큰 재사용 처리. 세션 전환 취소, 갱신 응답 유실, 오프라인 로그아웃 후 서버 종료를 같이 검토한다. |
-| 탈퇴 | 계정·설치에 연결된 전용 상태 토큰의 저장, TTL, 철회와 보존 기간. 다른 계정 사용·토큰 분실·동일 요청 재전송·접수 응답 유실·장기 오프라인을 검토한다. |
-| 백업 | 최초 확인과 꺼짐의 계정 범위, 설정 버전 충돌, 전체 삭제와 업로드가 교차하는 경우, 삭제 이력 및 멱등 키 보존 기간. 전송 전 단계에서 저장 실패와 네트워크 실패를 구분한다. |
-| 복원 | 만료된 커서 재시작, 읽는 중 서버 사본 변경, 앱 복원 중 새로 생긴 기록과 삭제 대기, 복원 취소 및 재시도. 한 번의 로컬 트랜잭션으로 적용할 최대 크기를 합의한다. |
-| DTO와 안내 | 상대 구간 PoC 및 단위·경계 포함 규칙, 소음 종류와 중단 원인의 enum 매핑, 각 화면에 필요한 에러 메시지·필드, 약관 URL과 버전. |
+[이슈 #6 색인](https://github.com/KungLog/Back-End/issues/6#issuecomment-8297777618)에서 원문과 검증 사례를 확인한다. 작성자가 방향을 제시하고 FE·BE는 문제가 있는 번호에 재현 조건과 영향을 남긴다. 파일 단위 의견은 [PR #5](https://github.com/KungLog/Back-End/pull/5)에 남긴다. 무응답을 승인으로 간주하지 않는다.
 
-검토를 마치면 합의한 커밋과 FE·BE의 검토 결과를 공통 이슈에 연결한다. 그 기준으로 역할 분담과 구현 순서를 정한다.
+### 확정 기준 · 재논의 제외
+
+- v1.9의 경로·메서드·JSON·시각·PATCH 생략과 null 구분·204를 적용한다. [오류 사전](https://github.com/KungLog/Convention/blob/8b58fe0/docs/errors/README.md)에 따라 입력 오류는 400 INPUT_001, 백업 일시 실패는 503 BACKUP_001, 기록 버전 충돌은 409 BACKUP_002다. AUTH_002는 액세스 토큰 만료에만 쓴다.
+- 계정당 활성 세션 하나, 전환 전 확인, 계정 간 격리와 인증 실패 시 기기 데이터 보존을 지킨다. 탈퇴는 서버 처리 확인 없이 완료로 표시하지 않는다.
+- 기기 저장이 먼저다. 최초 범위 확인 전 업로드하지 않는다. 끄기는 사본 유지, 전체 삭제는 백업 해제와 기기 원본 유지다. 동일 소유자·기록의 중복 생성과 과거 요청에 의한 덮어쓰기를 막는다. 삭제 우선과 본문 없는 최소 삭제 이력을 유지한다.
+- 기록별 전송 범위와 원측정값·당시 기준을 보존한다. 상대 구간 수치는 PoC 대상이다. 복원은 동일 계정의 빈 DB에 미삭제 사본만 적용하며 병합은 제외한다.
+
+### 개별 계약 · 검토 중
+
+| 번호 | 작성자 기본안 | 남은 선택과 경계 사례 |
+| --- | --- | --- |
+| B1 인증·세션 | 카카오 accessToken, Apple identityToken·authorizationCode와 nonce 검증. 챌린지 만료·재사용 시 재시작. 로그인 성공·가입·전환을 분리하고 약관 변경은 409 후 재동의한다. 식별 가능한 요청은 탈퇴 대기 → 전환 → 토큰 오류 순으로 분기한다. | 챌린지·가입·전환 자격 TTL, 제공자 해제용 자격 보관, 갱신 유실 후 대기 요청 재개, 전환 유실 시 같은 설치 복구, 오프라인 종료 전용 자격의 수명과 만료 후 처리 |
+| B2 탈퇴 | 202는 deletionPending만 제안한다. 유실 후 기존 키로 조회하고 active와 notAccepted를 함께 확인한 뒤 재접수한다. 서버 데이터 삭제와 소셜 해제가 끝나면 deleted로 전환하고 기기 정리 실패 시 잠근 채 재개한다. | 키 충돌·보존, 상태 토큰 발급·교체·철회·로그아웃 후 보관·TTL, 이전 기기 분실 복구와 완료 이력, 서버 재시도·운영자 확인 및 FE 재조회 한도 |
+| B3 설정 | 계정별 pendingConfirmation·on·off, 설정 version과 범위 scopeVersion을 구분한다. 설정 충돌·응답 유실 시 재조회한다. | 활성화 시 acknowledgedScopeVersion 필수 조건, 범위 변경 재확인, 오프라인 변경 허용 |
+| B4 기록 | 13개 키와 명시적 null, recordType별 oneOf를 검토한다. 최초 201, 수정·같은 본문 재전송 200과 Record 반환을 제안한다. | 결측·pendingReason 우선순위, criteria·중단 평균 생략, 종류 보완 시 과거 기준 검증, 금지 필드 처리, 버전 건너뛰기·본문 정규화·별도 키 필요성·충돌 코드 세분화와 해당 기록 중지 |
+| B5 삭제 | 미전송 확실 시 호출 생략, 같은 세대에서 사본 부재·중복도 204, 더 높은 버전의 재업로드도 차단하는 안이다. 전체 삭제는 generation 증가와 설정 변경을 함께 처리하고 200과 BackupPolicy를 반환한다. | Tombstone 정리 시점, 개별 삭제 재전송 식별, 전체 삭제 키 충돌·보존·유실 복구, 이전 세대 삭제 재확인과 재활성화 시 새 작업 생성 |
+| B6 대기열 | 같은 세대에서는 기록별 직렬 전송, 최신 수정으로 병합, 삭제 우선을 적용한다. | 로컬 삭제와 큐 저장의 트랜잭션·최소 필드, 동시 전송 수, 오류별 재시도 간격·상한, 상태별 건수와 마지막 성공·전체 완료 표시 |
+| B7 복원 | 쓰기 전 세션·빈 DB·삭제 대기를 재확인하고 일괄 반영한다. 스냅샷 변경 시 처음부터 조회한다. | 빈 상태 판별, 페이지 크기·정렬·메타데이터, 커서 만료·무효 응답, 페이지 재시도, 임시 저장 한도·취소·앱 종료·롤백, 복원 직후 백업 상태 |
+
+FE·BE 검토 결과와 최종 합의 커밋을 이슈 #6에 기록한 뒤 구현 이슈와 역할을 정한다.
 
 ## 명세 검증과 모의 서버
 
